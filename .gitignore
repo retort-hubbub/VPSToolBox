@@ -1,0 +1,4 @@
+.envrc
+*.tmp
+*.bak
+.DS_Store
