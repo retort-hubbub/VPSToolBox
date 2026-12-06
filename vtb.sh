@@ -9,6 +9,7 @@ export VTB_ROOT
 
 # shellcheck source=lib/common.sh
 source "${VTB_ROOT}/lib/common.sh" || exit 1
+safe_source "${VTB_ROOT}/lib/ui.sh" || exit 1
 safe_source "${VTB_ROOT}/lib/sysinfo.sh" || exit 1
 safe_source "${VTB_ROOT}/modules/system.sh" || exit 1
 safe_source "${VTB_ROOT}/modules/bench.sh" || exit 1

@@ -44,9 +44,8 @@ safe_clear() {
 }
 
 pause_return() {
-    printf '\n%b' "${C_GREEN}按任意键返回...${C_RESET}"
-    read -n 1 -s -r -p "" || true
     printf '\n'
+    read -r -p "$(printf '%b' "${C_GREEN}按 Enter 键返回菜单...${C_RESET}")" _ || true
 }
 
 require_root() {
