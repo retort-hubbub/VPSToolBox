@@ -90,14 +90,14 @@ _classify_route() {
         fi
     elif grep -qE 'AS23764\b' <<< "$trace_text"; then
         echo "电信 CTGNet"
-    elif grep -qE 'AS4134\b|202\.97\.' <<< "$trace_text"; then
-        echo "电信 163 骨干"
     elif grep -qE 'AS9929\b|AS10099\b|218\.105\.|210\.51\.' <<< "$trace_text"; then
         echo "联通 9929/CUII"
-    elif grep -qE 'AS4837\b|219\.158\.' <<< "$trace_text"; then
-        echo "联通 4837"
     elif grep -qE 'AS58807\b|223\.118\.' <<< "$trace_text"; then
         echo "移动 CMIN2"
+    elif grep -qE 'AS4134\b|202\.97\.' <<< "$trace_text"; then
+        echo "电信 163 骨干"
+    elif grep -qE 'AS4837\b|219\.158\.' <<< "$trace_text"; then
+        echo "联通 4837"
     elif grep -qE 'AS58453\b|223\.120\.|221\.183\.' <<< "$trace_text"; then
         echo "移动 CMI"
     elif grep -qE 'AS9808\b' <<< "$trace_text"; then
@@ -114,23 +114,84 @@ _extract_as_path() {
     printf '%s\n' "${asns:-未解析ASN}"
 }
 
+_mtr_has_valid_hops() {
+    local mtr_out="$1"
+    awk -F, '
+        NR==1 {
+            for (i=1; i<=NF; i++) {
+                if ($i == "Status") c_st=i;
+                else if ($i == "Ip") c_ip=i;
+            }
+            if (!c_st) c_st=3;
+            if (!c_ip) c_ip=6;
+            next;
+        }
+        $c_st == "OK" && $c_ip != "" && $c_ip != "???" { found=1; exit }
+        END { exit !found }
+    ' <<< "$mtr_out"
+}
+
 _probe_single_mtr() {
     local idx="$1" label="$2" ip="$3" out_dir="$4"
+    local -a extra_args=("-i" "1")
+    (( EUID == 0 )) && extra_args=("-i" "0.3")
     local mtr_out=""
-    mtr_out=$(timeout 16 mtr -r -c 3 -n -z -T -P 80 "$ip" 2>/dev/null || true)
-    if ! grep -qE '\|--' <<< "$mtr_out"; then
-        mtr_out=$(timeout 16 mtr -r -c 3 -n -z "$ip" 2>/dev/null || true)
+    mtr_out=$(timeout 18 mtr -4 --tcp --no-dns -y 0 -P 53 -c 2 "${extra_args[@]}" -C -Z 1 -G 1 -m 20 "$ip" 2>/dev/null || true)
+    if ! _mtr_has_valid_hops "$mtr_out"; then
+        mtr_out=$(timeout 18 mtr -4 --no-dns -y 0 -c 2 "${extra_args[@]}" -C -Z 1 -G 1 -m 20 "$ip" 2>/dev/null || true)
     fi
 
     local line_type="未知/超时" as_path="-" avg_rtt="-" loss_pct="-"
-    if grep -qE '\|--' <<< "$mtr_out"; then
-        line_type=$(_classify_route "$mtr_out")
-        as_path=$(_extract_as_path "$mtr_out")
-        local last_hop=""
-        last_hop=$(grep -E '\|--' <<< "$mtr_out" | grep -v '\?\?\?' | tail -n 1 || true)
-        if [[ -n "$last_hop" ]]; then
-            loss_pct=$(awk '{for(i=1;i<=NF;i++){if($i~/%$/){print $i; exit}}}' <<< "$last_hop")
-            avg_rtt=$(awk '{for(i=1;i<=NF;i++){if($i~/%$/){print $(i+3)"ms"; exit}}}' <<< "$last_hop")
+    if _mtr_has_valid_hops "$mtr_out"; then
+        local parsed valid_cnt trace_blob=""
+        parsed=$(awk -F, -v target_ip="$ip" '
+            NR==1 {
+                for (i=1; i<=NF; i++) {
+                    if ($i == "Status") c_st=i;
+                    else if ($i == "Ip") c_ip=i;
+                    else if ($i == "Asn") c_asn=i;
+                    else if ($i == "Loss%") c_loss=i;
+                    else if ($i == "Avg") c_avg=i;
+                }
+                if (!c_st) c_st=3;
+                if (!c_ip) c_ip=6;
+                if (!c_asn) c_asn=7;
+                if (!c_loss) c_loss=8;
+                if (!c_avg) c_avg=12;
+                next;
+            }
+            $c_st == "OK" {
+                hip = $c_ip; has = $c_asn; hloss = $c_loss; havg = $c_avg;
+                if (hip != "" && hip != "???") {
+                    valid++;
+                    if (has != "" && has !~ /\?/) {
+                        blob = blob " " has " " hip;
+                    } else {
+                        blob = blob " " hip;
+                    }
+                    if (!exact_found) {
+                        best_avg = havg;
+                        best_loss = hloss;
+                    }
+                    if (hip == target_ip) {
+                        exact_found = 1;
+                        best_avg = havg;
+                        best_loss = hloss;
+                    }
+                }
+            }
+            END {
+                if (valid > 0) {
+                    printf "%d|%.1fms|%.1f%%|%s", valid, best_avg+0, best_loss+0, blob;
+                } else {
+                    print "0|-|-|";
+                }
+            }
+        ' <<< "$mtr_out")
+        IFS='|' read -r valid_cnt avg_rtt loss_pct trace_blob <<< "$parsed"
+        if (( ${valid_cnt:-0} > 0 )); then
+            line_type=$(_classify_route "$trace_blob")
+            as_path=$(_extract_as_path "$trace_blob")
         fi
     fi
     printf '%s|%s|%s|%s|%s|%s\n' "$label" "$ip" "$line_type" "$as_path" "${avg_rtt:--}" "${loss_pct:--}" > "${out_dir}/${idx}.res"
@@ -155,21 +216,15 @@ run_three_isp_mtr() {
         "广州移动|120.196.165.24"
     )
 
-    ui_progress_start "正在并行测试北上广电信/联通/移动回程路由 (MTR TCP 追踪)..."
-    local i=0 item label ip running=0
+    local i=0 item label ip total_targets="${#targets[@]}"
     for item in "${targets[@]}"; do
         label="${item%%|*}"
         ip="${item##*|}"
-        _probe_single_mtr "$i" "$label" "$ip" "$tmp_dir" &
-        ((i++))
-        ((running++))
-        if (( running >= 3 )); then
-            wait
-            running=0
-        fi
+        ui_progress_start "正在追踪 [$((i + 1))/${total_targets}] ${label} (${ip})..."
+        _probe_single_mtr "$i" "$label" "$ip" "$tmp_dir"
+        ui_progress_stop
+        i=$((i + 1))
     done
-    wait
-    ui_progress_stop
 
     local table_buf=""
     table_buf=$(
@@ -205,7 +260,9 @@ run_three_isp_mtr() {
             }
         )
         printf '%s\n' "$full_buf"
-        (( NO_SAVE == 0 )) && vtb_save_report "route_check" "$full_buf"
+        if (( NO_SAVE == 0 )); then
+            vtb_save_report "route_check" "$full_buf"
+        fi
     fi
 }
 
@@ -216,7 +273,9 @@ run_nexttrace_full() {
     out_buf=$(nexttrace --fast-trace --tcp 2>&1 || true)
     ui_progress_stop
     printf '%s\n' "$out_buf"
-    (( NO_SAVE == 0 )) && vtb_save_report "nexttrace_route" "$out_buf"
+    if (( NO_SAVE == 0 )); then
+        vtb_save_report "nexttrace_route" "$out_buf"
+    fi
 }
 
 run_custom_trace() {
@@ -236,7 +295,9 @@ run_custom_trace() {
         out_buf=$(mtr -r -c 5 -w -z -T -P 80 "$target" 2>&1 || mtr -r -c 5 -w -z "$target" 2>&1 || true)
     fi
     printf '%s\n' "$out_buf"
-    (( NO_SAVE == 0 )) && vtb_save_report "custom_route" "$out_buf"
+    if (( NO_SAVE == 0 )); then
+        vtb_save_report "custom_route" "$out_buf"
+    fi
 }
 
 main() {

@@ -227,7 +227,9 @@ main() {
     )
 
     printf '%s\n' "$full_buf"
-    (( NO_SAVE == 0 )) && vtb_save_report "sys_bench" "$full_buf"
+    if (( NO_SAVE == 0 )); then
+        vtb_save_report "sys_bench" "$full_buf"
+    fi
 }
 
 main

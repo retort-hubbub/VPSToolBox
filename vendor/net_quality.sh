@@ -348,7 +348,9 @@ main() {
 
     printf '%s\n' "$report_buf"
 
-    (( NO_SAVE == 0 )) && vtb_save_report "net_quality" "$report_buf"
+    if (( NO_SAVE == 0 )); then
+        vtb_save_report "net_quality" "$report_buf"
+    fi
 
     if [[ -n "$OUTPUT_FILE" ]]; then
         _ui_strip_ansi "$report_buf" > "$OUTPUT_FILE"

@@ -394,7 +394,7 @@ bench_io() {
 _tcp_ping_sample() {
     local name="$1" host="$2" port="$3"
     local -a samples=()
-    local ok=0 t0 t1 ms
+    local ok=0 t0 t1 ms mode_tag=""
     for _ in 1 2 3 4 5; do
         t0=$(date +%s%N)
         if timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port" 2>/dev/null; then
@@ -404,6 +404,18 @@ _tcp_ping_sample() {
             ok=$((ok + 1))
         fi
     done
+    if (( ok == 0 )) && command -v ping >/dev/null 2>&1; then
+        local p_out p_line t_val
+        p_out=$(ping -4 -c 5 -i 0.2 -W 2 "$host" 2>/dev/null || true)
+        while IFS= read -r p_line; do
+            t_val=$(sed -nE 's/.*time=([0-9]+(\.[0-9]+)?).*/\1/p' <<< "$p_line")
+            if [[ -n "$t_val" ]]; then
+                samples+=("$t_val")
+                ok=$((ok + 1))
+            fi
+        done <<< "$p_out"
+        (( ok > 0 )) && mode_tag=" (ICMP)"
+    fi
     if (( ok == 0 )); then
         printf "  %-22s %-9s %-9s %-9s %-9s %s\n" "$name" "-" "-" "-" "-" "$(ui_badge red "0/5")"
         return 0
@@ -431,7 +443,7 @@ _tcp_ping_sample() {
     _bench_pad_col 10 "$(ui_ms_color "${avg_v}ms")"
     _bench_pad_col 10 "$(ui_ms_color "${max_v}ms")"
     _bench_pad_col 10 "$(ui_ms_color "${jit_v}ms")"
-    printf "%s\n" "${ok}/5"
+    printf "%s\n" "${ok}/5${mode_tag}"
 }
 
 bench_latency() {

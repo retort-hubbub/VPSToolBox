@@ -134,29 +134,31 @@ _run_dnsbl_concurrent() {
 
     local results=""
     results=$(printf '%s\n' "${zones[@]}" | xargs -P 15 -n 1 bash -c \
-        'res=$(dig +short +time=2 +tries=1 "$1.$2" A 2>/dev/null | head -n 1); printf "%s|%s\n" "$2" "$res"' _ "$rev" 2>/dev/null || true)
+        'out=$(dig +noall +answer +time=2 +tries=1 "$1.$2" A 2>/dev/null); rc=$?; res=$(awk "\$4==\"A\"{print \$5; exit}" <<< "$out"); if (( rc != 0 )); then printf "%s|__TIMEOUT__\n" "$2"; else printf "%s|%s\n" "$2" "$res"; fi' _ "$rev" 2>/dev/null || true)
 
-    local total=0 clean=0 listed=0 err_cnt=0
+    local total=0 clean=0 listed=0 skip_cnt=0 err_cnt=0
     local listed_zones=() z r
     while IFS='|' read -r z r; do
         [[ -z "$z" ]] && continue
-        ((total++))
+        total=$((total + 1))
         if [[ -z "$r" ]]; then
-            ((clean++))
+            clean=$((clean + 1))
+        elif [[ "$r" == "__TIMEOUT__" ]]; then
+            err_cnt=$((err_cnt + 1))
         elif [[ "$r" =~ ^127\.255\.255\. ]]; then
-            ((err_cnt++))
+            skip_cnt=$((skip_cnt + 1))
         elif [[ "$r" =~ ^127\.0\.0\. ]]; then
-            ((listed++))
+            listed=$((listed + 1))
             listed_zones+=("${z}(${r})")
         else
-            ((err_cnt++))
+            err_cnt=$((err_cnt + 1))
         fi
     done <<< "$results"
 
     local list_col="$C_GREEN"
     (( listed > 0 )) && list_col="$C_RED"
-    printf "  %bDNSBL 黑名单:%b  库总数 %b%d%b  |  正常 %b%d%b  |  命中黑名单 %b%d%b  |  超时 %d\n" \
-        "$C_CYAN" "$C_RESET" "$C_GREEN" "$total" "$C_RESET" "$C_GREEN" "$clean" "$C_RESET" "$list_col" "$listed" "$C_RESET" "$err_cnt"
+    printf "  %bDNSBL 黑名单:%b  库总数 %b%d%b  |  正常 %b%d%b  |  命中黑名单 %b%d%b  |  跳过 %d  |  超时 %d\n" \
+        "$C_CYAN" "$C_RESET" "$C_GREEN" "$total" "$C_RESET" "$C_GREEN" "$clean" "$C_RESET" "$list_col" "$listed" "$C_RESET" "$skip_cnt" "$err_cnt"
     if (( ${#listed_zones[@]} > 0 )); then
         printf "  %b命中列表:%b      %s\n" "$C_RED" "$C_RESET" "${listed_zones[*]}"
     fi
