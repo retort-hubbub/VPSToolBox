@@ -48,11 +48,10 @@ vtb --uninstall  # 一键卸载（不影响已部署的系统服务）
 - **Fail2ban 与 UFW 防火墙**：Fail2ban 自动绑定实际 SSH 端口与 `nftables-multiport`/`ufw`（支持 IPv6）；UFW 启用前自动先放行 SSH 端口。
 
 ### 2. 性能与网络测试
-- **带宽测速**：支持轻量 `curl` HTTPS 下载测速，或官方 APT 开源 `iperf3` 双向测速。
-- **IP 质量本地体检**：本地汇总多路 HTTPS 元数据与静态 DNSBL 黑名单核查，25 端口出站与无凭据流媒体/AI 检测按需开启。
-- **回程与路由测试**：默认零遥测官方 APT `mtr-tiny`（支持三网节点批量或自定义目标）；可选从 GitHub Releases 下载校验版 `NextTrace`。
-- **性能基准测试**：官方 APT 开源 `sysbench`（CPU 单/多核、内存）+ `fio`（4K/64K 混合随机 IOPS），提供轻量/标准两档模式。
-- **双栈优先级与磁盘 I/O**：HTTPS 双栈连通性及 `gai.conf` / `getent` 实际排序检测；安全临时目录顺序 `dd` 测速。
+- **IP 质量综合体检**：结合 RIPE RIR、IPinfo、ProxyCheck、IPwhois、DB-IP 与 Scamalytics 判定原生/广播 IP 与欺诈风险，展示 VPN/Proxy/Tor/Hosting 风险矩阵，并发查询 30 个 DNSBL 黑名单，并测试 ChatGPT/OpenAI、Claude、Gemini、Google 搜索、Netflix、YouTube、Disney+、TikTok、Prime Video、Spotify、Reddit 等全平台解锁状态。
+- **网络质量综合体检**：通过 RIPE Stat 与 PeeringDB 分析 BGP 前缀、RPKI、IX 接入数、Tier-1 与中资骨干上游互联，测试全球核心节点 TCP 延迟与抖动、北上广三网回程线路以及多区域 HTTPS 单线程下载速率。
+- **三网回程线路测试**：自动识别电信 CN2 GIA/GT/CTGNet/163、联通 9929/4837、移动 CMIN2/CMI 线路（支持快速 MTR 9 节点汇总表或校验版 NextTrace 可视化）。
+- **跨境带宽与加密基准**：多区域 HTTPS 单线程测速与多节点 `iperf3`（支持单/多线程）；`sysbench` + 4 块大小（4K/64K/512K/1M）`fio` + `AES-256-GCM` / `ChaCha20-Poly1305` 代理加密吞吐测试；一键代理综合体检。
 
 ### 3. 常用开源工具安装
 - 一键或单独从官方 APT 安装 `curl`、`wget`、`nano`、`unzip`、`tar`、`tmux`、`iftop`、`btop`、`gdu`、`fzf`、`jq`、`mtr-tiny`、`git`。

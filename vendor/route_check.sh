@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# China three-ISP return route tracing & automatic line classification.
+# Uses official APT mtr-tiny by default, or SHA256-verified GitHub NextTrace.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+VTB_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# shellcheck source=../lib/common.sh
+source "${VTB_ROOT}/lib/common.sh"
+
+MODE=""
+CUSTOM_TARGET=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --auto|--mtr) MODE="mtr"; shift ;;
+        --nexttrace)  MODE="nexttrace"; shift ;;
+        --custom)     MODE="custom"; CUSTOM_TARGET="${2:-}"; shift 2 ;;
+        *)
+            log_err "未知参数: $1"
+            exit 1
+            ;;
+    esac
+done
+
+_ensure_mtr() {
+    if command -v mtr >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ "${EUID}" -eq 0 ]]; then
+        if [[ -n "$MODE" ]]; then
+            apt_install_safe mtr-tiny >/dev/null 2>&1 || return 1
+        elif confirm_action "未安装 mtr-tiny，是否从官方源安装？" "Y"; then
+            apt_install_safe mtr-tiny || return 1
+        else
+            return 1
+        fi
+    else
+        log_err "缺少 mtr 命令，请以 root 运行或手动安装 mtr-tiny。"
+        return 1
+    fi
+}
+
+install_nexttrace_verified() {
+    if command -v nexttrace >/dev/null 2>&1; then
+        return 0
+    fi
+    require_root || return 1
+    # shellcheck source=./checksums.sha256
+    safe_source "${VTB_ROOT}/vendor/checksums.sha256" || return 1
+
+    local arch expected_sha asset url tmp_bin
+    arch=$(get_system_arch)
+    case "$arch" in
+        amd64) asset="nexttrace_linux_amd64"; expected_sha="${NEXTTRACE_SHA256_LINUX_AMD64}" ;;
+        arm64) asset="nexttrace_linux_arm64"; expected_sha="${NEXTTRACE_SHA256_LINUX_ARM64}" ;;
+        *)
+            log_err "暂不支持架构 ${arch} 的校验下载，请使用 MTR 模式。"
+            return 1
+            ;;
+    esac
+
+    url="https://github.com/nxtrace/NTrace-core/releases/download/${NEXTTRACE_VERSION}/${asset}"
+    log_info "正在从 GitHub Releases 下载 NextTrace ${NEXTTRACE_VERSION}..."
+    confirm_action "确认下载并校验 SHA256 后安装到 /usr/local/bin/nexttrace 吗？" "Y" || return 1
+
+    tmp_bin=$(mktemp)
+    # shellcheck disable=SC2064
+    trap "rm -f '${tmp_bin}'" RETURN
+    safe_curl -o "$tmp_bin" "$url" || return 1
+    verify_sha256 "$tmp_bin" "$expected_sha" || return 1
+    install -m 0755 "$tmp_bin" /usr/local/bin/nexttrace
+    log_ok "NextTrace ${NEXTTRACE_VERSION} 已安装并通过 SHA256 校验。"
+}
+
+_classify_route() {
+    local trace_text="$1"
+    if grep -qE 'AS4809\b|59\.43\.' <<< "$trace_text"; then
+        if grep -qE '202\.97\.' <<< "$trace_text"; then
+            echo "电信 CN2 GT"
+        else
+            echo "电信 CN2 GIA"
+        fi
+    elif grep -qE 'AS23764\b' <<< "$trace_text"; then
+        echo "电信 CTGNet"
+    elif grep -qE 'AS4134\b|202\.97\.' <<< "$trace_text"; then
+        echo "电信 163 骨干"
+    elif grep -qE 'AS9929\b|AS10099\b|218\.105\.|210\.51\.' <<< "$trace_text"; then
+        echo "联通 9929 / CUII"
+    elif grep -qE 'AS4837\b|219\.158\.' <<< "$trace_text"; then
+        echo "联通 4837"
+    elif grep -qE 'AS58807\b|223\.118\.' <<< "$trace_text"; then
+        echo "移动 CMIN2"
+    elif grep -qE 'AS58453\b|223\.120\.|221\.183\.' <<< "$trace_text"; then
+        echo "移动 CMI"
+    elif grep -qE 'AS9808\b' <<< "$trace_text"; then
+        echo "移动 9808"
+    else
+        echo "普通国际路由"
+    fi
+}
+
+_extract_as_path() {
+    local trace_text="$1"
+    local asns
+    asns=$(grep -oE 'AS[0-9]+' <<< "$trace_text" | awk '!seen[$0]++' | head -n 5 | paste -sd '>' - | sed 's/>/ -> /g' || true)
+    printf '%s\n' "${asns:-未解析ASN}"
+}
+
+_probe_single_mtr() {
+    local idx="$1" label="$2" ip="$3" out_dir="$4"
+    local mtr_out=""
+    mtr_out=$(timeout 16 mtr -r -c 3 -n -z -T -P 80 "$ip" 2>/dev/null || true)
+    if ! grep -qE '\|--' <<< "$mtr_out"; then
+        mtr_out=$(timeout 16 mtr -r -c 3 -n -z "$ip" 2>/dev/null || true)
+    fi
+
+    local line_type="未知/超时" as_path="-" avg_rtt="-" loss_pct="-"
+    if grep -qE '\|--' <<< "$mtr_out"; then
+        line_type=$(_classify_route "$mtr_out")
+        as_path=$(_extract_as_path "$mtr_out")
+        local last_hop=""
+        last_hop=$(grep -E '\|--' <<< "$mtr_out" | grep -v '\?\?\?' | tail -n 1 || true)
+        if [[ -n "$last_hop" ]]; then
+            loss_pct=$(awk '{for(i=1;i<=NF;i++){if($i~/%$/){print $i; exit}}}' <<< "$last_hop")
+            avg_rtt=$(awk '{for(i=1;i<=NF;i++){if($i~/%$/){print $(i+3)"ms"; exit}}}' <<< "$last_hop")
+        fi
+    fi
+    printf '%s|%s|%s|%s|%s|%s\n' "$label" "$ip" "$line_type" "$as_path" "${avg_rtt:--}" "${loss_pct:--}" > "${out_dir}/${idx}.res"
+}
+
+run_three_isp_mtr() {
+    _ensure_mtr || return 1
+    local tmp_dir
+    tmp_dir=$(mktemp -d)
+    # shellcheck disable=SC2064
+    trap "rm -rf '${tmp_dir}'" RETURN
+
+    local -a targets=(
+        "北京电信|219.141.140.10"
+        "上海电信|202.96.209.133"
+        "广州电信|58.60.188.222"
+        "北京联通|202.106.195.68"
+        "上海联通|210.22.97.1"
+        "广州联通|210.21.196.6"
+        "北京移动|221.179.155.161"
+        "上海移动|211.136.112.200"
+        "广州移动|120.196.165.24"
+    )
+
+    log_info "正在并行测试北上广电信/联通/移动回程路由 (MTR TCP 追踪，约需 15 秒)..."
+    local i=0 item label ip running=0
+    for item in "${targets[@]}"; do
+        label="${item%%|*}"
+        ip="${item##*|}"
+        _probe_single_mtr "$i" "$label" "$ip" "$tmp_dir" &
+        ((i++))
+        ((running++))
+        if (( running >= 3 )); then
+            wait
+            running=0
+        fi
+    done
+    wait
+
+    printf '\n'
+    printf "  %-10s %-17s %-18s %-34s %-9s %s\n" "节点" "目标IP" "识别线路" "关键 AS 路径" "延迟" "丢包"
+    printf "  %-10s %-17s %-18s %-34s %-9s %s\n" "--------" "---------------" "----------------" "--------------------------------" "-------" "----"
+    local f r_label r_ip r_type r_as r_rtt r_loss
+    for ((i=0; i<${#targets[@]}; i++)); do
+        f="${tmp_dir}/${i}.res"
+        [[ -f "$f" ]] || continue
+        IFS='|' read -r r_label r_ip r_type r_as r_rtt r_loss < "$f"
+        printf "  %-10s %-17s %-18s %-34s %-9s %s\n" "$r_label" "$r_ip" "$r_type" "${r_as:0:32}" "$r_rtt" "$r_loss"
+    done
+}
+
+run_nexttrace_full() {
+    install_nexttrace_verified || return 1
+    log_info "正在运行 NextTrace 三网回程快速测试 (nexttrace --fast-trace --tcp)..."
+    nexttrace --fast-trace --tcp
+}
+
+run_custom_trace() {
+    local target="${1:-}"
+    if [[ -z "$target" ]]; then
+        read -r -p "请输入目标 IP 或域名: " target
+    fi
+    [[ -n "$target" ]] || return 0
+    echo "追踪工具：1) MTR (默认，无遥测)  2) NextTrace (可视化)"
+    read -r -p "请选择 [1-2，默认 1]: " tool_ch
+    if [[ "${tool_ch:-1}" == "2" ]]; then
+        install_nexttrace_verified || return 1
+        nexttrace --tcp "$target"
+    else
+        _ensure_mtr || return 1
+        mtr -r -c 5 -w -z -T -P 80 "$target" || mtr -r -c 5 -w -z "$target"
+    fi
+}
+
+main() {
+    case "$MODE" in
+        mtr)
+            run_three_isp_mtr
+            ;;
+        nexttrace)
+            run_nexttrace_full
+            ;;
+        custom)
+            run_custom_trace "$CUSTOM_TARGET"
+            ;;
+        *)
+            safe_clear
+            printf '%b\n' "${C_PINK}=== 三网回程线路测试 ===${C_RESET}"
+            echo "1. 一键三网回程线路识别（北上广电信/联通/移动 9 节点汇总表）"
+            echo "2. NextTrace 详细三网回程（nexttrace --fast-trace --tcp，GitHub SHA256 校验）"
+            echo "3. 自定义目标 IP / 域名路由追踪"
+            echo "0. 返回"
+            read -r -p "请选择 [0-3]: " ch
+            case "$ch" in
+                1) run_three_isp_mtr ;;
+                2) run_nexttrace_full ;;
+                3) run_custom_trace ;;
+                0) return 0 ;;
+                *) log_warn "无效选择" ;;
+            esac
+            ;;
+    esac
+}
+
+main

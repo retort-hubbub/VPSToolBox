@@ -27,7 +27,8 @@ install_from_dir() {
     find "$INSTALL_DIR" -type d -exec chmod 0755 {} +
     find "$INSTALL_DIR" -type f -exec chmod 0644 {} +
     chmod 0755 "${INSTALL_DIR}/vtb.sh" "${INSTALL_DIR}/install.sh" \
-        "${INSTALL_DIR}/vendor/ip_audit.sh" "${INSTALL_DIR}/vendor/sys_bench.sh"
+        "${INSTALL_DIR}/vendor/ip_audit.sh" "${INSTALL_DIR}/vendor/net_quality.sh" \
+        "${INSTALL_DIR}/vendor/route_check.sh" "${INSTALL_DIR}/vendor/sys_bench.sh"
 
     ln -sf "${INSTALL_DIR}/vtb.sh" /usr/local/bin/vtb
     ln -sf "${INSTALL_DIR}/vtb.sh" /usr/local/bin/vpstoolbox

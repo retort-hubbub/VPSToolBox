@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Self-contained open-source performance benchmark (sysbench + fio from official APT).
-# Self-contained local performance benchmark (sysbench + fio from official APT).
+# Self-contained local performance & crypto benchmark (sysbench + fio + OpenSSL EVP).
 
 set -uo pipefail
 
@@ -9,6 +8,19 @@ VTB_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # shellcheck source=../lib/common.sh
 source "${VTB_ROOT}/lib/common.sh"
+
+AUTO_MODE=0
+CRYPTO_ONLY=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --auto)        AUTO_MODE=1; shift ;;
+        --crypto-only) CRYPTO_ONLY=1; shift ;;
+        *)
+            log_err "未知参数: $1"
+            exit 1
+            ;;
+    esac
+done
 
 TMP_BENCH_DIR=""
 cleanup_bench() {
@@ -20,46 +32,100 @@ trap cleanup_bench EXIT INT TERM
 
 _ensure_bench_tools() {
     local need=()
-    command -v sysbench >/dev/null 2>&1 || need+=("sysbench")
-    command -v fio >/dev/null 2>&1 || need+=("fio")
+    command -v openssl >/dev/null 2>&1 || need+=("openssl")
+    if (( CRYPTO_ONLY == 0 )); then
+        command -v sysbench >/dev/null 2>&1 || need+=("sysbench")
+        command -v fio >/dev/null 2>&1 || need+=("fio")
+    fi
     if (( ${#need[@]} > 0 )); then
         if [[ "${EUID}" -ne 0 ]]; then
-            log_err "缺少开源压测工具 (${need[*]})，请以 root 运行以从官方 APT 安装。"
+            log_err "缺少工具 (${need[*]})，请以 root 运行以从官方 APT 安装。"
             return 1
         fi
-        log_info "将从 Debian/Ubuntu 官方 APT 安装开源压测工具: ${need[*]}"
-        confirm_action "确认安装 ${need[*]} 吗？" "Y" || return 1
-        apt_install_safe "${need[@]}"
+        if (( AUTO_MODE == 1 )) || confirm_action "将从官方 APT 安装测试工具 (${need[*]})，确认继续？" "Y"; then
+            apt_install_safe "${need[@]}" >/dev/null 2>&1 || apt_install_safe "${need[@]}"
+        else
+            return 1
+        fi
     fi
+}
+
+_run_crypto_bench() {
+    echo ""
+    local flags_str="无"
+    if [[ -r /proc/cpuinfo ]]; then
+        local found=""
+        found=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo | grep -oE '\b(aes|avx2|avx512f|pmull|sha_ni)\b' | sort -u | paste -sd ' ' - || true)
+        [[ -n "$found" ]] && flags_str="$found"
+    fi
+    log_info ">>> 加密指令集与代理核心吞吐 (CPU 特性: ${flags_str})..."
+    printf "  %-20s %-16s %s\n" "加密算法" "1KB 块吞吐" "16KB 块吞吐"
+    printf "  %-20s %-16s %s\n" "------------------" "--------------" "--------------"
+    local algo line b1k b16k m1k m16k
+    for algo in aes-256-gcm chacha20-poly1305; do
+        line=$(openssl speed -seconds 1 -mr -evp "$algo" 2>/dev/null | grep -E '^\+F:' | tail -n 1 || true)
+        if [[ -n "$line" ]]; then
+            b1k=$(awk -F: '{print $7}' <<< "$line")
+            b16k=$(awk -F: '{print $9}' <<< "$line")
+            m1k=$(awk -v v="${b1k:-0}" 'BEGIN{printf "%.1f MB/s", v/1048576}')
+            m16k=$(awk -v v="${b16k:-0}" 'BEGIN{printf "%.1f MB/s", v/1048576}')
+            printf "  %-20s %-16s %s\n" "$algo" "$m1k" "$m16k"
+        else
+            printf "  %-20s %-16s %s\n" "$algo" "-" "-"
+        fi
+    done
+}
+
+_parse_fio_rw() {
+    local text="$1" kind="$2"
+    local line bw iops
+    line=$(grep -E "^[[:space:]]*${kind}:" <<< "$text" | head -n 1 || true)
+    if [[ -z "$line" ]]; then
+        printf '%s\n' "-"
+        return 0
+    fi
+    iops=$(grep -oE 'IOPS=[0-9.kKmM]+' <<< "$line" | head -n 1 | cut -d= -f2 || true)
+    bw=$(grep -oE 'BW=[^ ]+' <<< "$line" | head -n 1 | cut -d= -f2 || true)
+    printf '%s (%s)\n' "${bw:--}" "${iops:--}"
 }
 
 main() {
     safe_clear
-    printf '%b\n' "${C_PINK}=== 本地性能基准测试 (sysbench + fio) ===${C_RESET}"
+    printf '%b\n' "${C_PINK}=== 本地性能与加密基准测试 ===${C_RESET}"
+
+    if (( CRYPTO_ONLY == 1 )); then
+        _ensure_bench_tools || return 1
+        _run_crypto_bench
+        return 0
+    fi
+
     echo "测试工具来自系统官方源，结果仅在本地展示。"
     echo ""
-    log_warn "VPS TOS / 公平使用提醒：高负载 CPU/磁盘压测可能触发共享 VPS 的 CPU 积分消耗或 I/O 限速。"
-    echo ""
-    echo "请选择测试档位："
-    echo "1. 轻量模式（推荐，降低 TOS 风险）：CPU 5秒 | 内存 512MB | fio 256MB (10秒)"
-    echo "2. 标准模式：CPU 10秒 | 内存 1GB | fio 512MB (20秒)"
-    echo "0. 取消返回"
-    read -r -p "请选择 [0-2]: " mode
+    local cpu_time=5 mem_size="512M" fio_mb=256 fio_time=5
+    local run_cpu=1 run_mem=1 run_disk=1 run_crypto=1
 
-    local cpu_time=5 mem_size="512M" fio_mb=256 fio_time=10
-    case "$mode" in
-        1) ;;
-        2) cpu_time=10; mem_size="1G"; fio_mb=512; fio_time=20 ;;
-        0) return 0 ;;
-        *) log_warn "无效选择"; return 1 ;;
-    esac
+    if (( AUTO_MODE == 0 )); then
+        log_warn "VPS TOS / 公平使用提醒：高负载 CPU/磁盘压测可能触发共享 VPS 的 CPU 积分消耗或 I/O 限速。"
+        echo ""
+        echo "请选择测试档位："
+        echo "1. 轻量模式（推荐）：CPU 5秒 | 内存 512MB | 4块大小 fio 256MB (5秒/项) | 加密吞吐"
+        echo "2. 标准模式：CPU 10秒 | 内存 1GB | 4块大小 fio 512MB (15秒/项) | 加密吞吐"
+        echo "0. 取消返回"
+        read -r -p "请选择 [0-2]: " mode
+        case "$mode" in
+            1) ;;
+            2) cpu_time=10; mem_size="1G"; fio_mb=512; fio_time=15 ;;
+            0) return 0 ;;
+            *) log_warn "无效选择"; return 1 ;;
+        esac
 
-    local run_cpu=1 run_mem=1 run_disk=1
-    confirm_action "包含 CPU 测试？" "Y" || run_cpu=0
-    confirm_action "包含 内存吞吐 测试？" "Y" || run_mem=0
-    confirm_action "包含 fio 随机磁盘 IOPS 测试？" "Y" || run_disk=0
+        confirm_action "包含 CPU 测试？" "Y" || run_cpu=0
+        confirm_action "包含 内存吞吐 测试？" "Y" || run_mem=0
+        confirm_action "包含 fio 4块大小随机磁盘 IOPS 测试？" "Y" || run_disk=0
+        confirm_action "包含 AES-256-GCM / ChaCha20 加密吞吐测试？" "Y" || run_crypto=0
+    fi
 
-    if (( run_cpu == 0 && run_mem == 0 && run_disk == 0 )); then
+    if (( run_cpu == 0 && run_mem == 0 && run_disk == 0 && run_crypto == 0 )); then
         log_info "未选择任何测试项，已退出。"
         return 0
     fi
@@ -71,19 +137,23 @@ main() {
 
     if (( run_cpu == 1 )); then
         echo ""
-        log_info ">>> 1. CPU 单核测试 (sysbench, ${cpu_time}s)..."
+        log_info ">>> CPU 单核测试 (sysbench, ${cpu_time}s)..."
         sysbench cpu --cpu-max-prime=20000 --threads=1 --time="$cpu_time" run \
             | grep -E 'events per second:|total number of events:|avg:' || true
         if (( threads > 1 )); then
-            log_info ">>> 2. CPU 多核测试 (sysbench, ${threads} 线程, ${cpu_time}s)..."
+            log_info ">>> CPU 多核测试 (sysbench, ${threads} 线程, ${cpu_time}s)..."
             sysbench cpu --cpu-max-prime=20000 --threads="$threads" --time="$cpu_time" run \
                 | grep -E 'events per second:|total number of events:|avg:' || true
         fi
     fi
 
+    if (( run_crypto == 1 )); then
+        _run_crypto_bench
+    fi
+
     if (( run_mem == 1 )); then
         echo ""
-        log_info ">>> 3. 内存顺序读写测试 (sysbench, ${mem_size})..."
+        log_info ">>> 内存顺序读写测试 (sysbench, ${mem_size})..."
         sysbench memory --memory-block-size=1M --memory-total-size="$mem_size" --threads=1 run \
             | grep -E 'Total operations:|transferred' || true
     fi
@@ -98,26 +168,29 @@ main() {
             return 1
         fi
         TMP_BENCH_DIR=$(mktemp -d "${PWD}/.vtb_fio_XXXXXX")
-        local bs fio_out fio_summary
-        for bs in 4k 64k; do
-            log_info ">>> 4. fio 混合随机读写 (50/50, bs=${bs}, size=${fio_mb}M, ${fio_time}s)..."
+        log_info ">>> fio 混合随机读写 (50/50, size=${fio_mb}M, ${fio_time}s/项)..."
+        printf "  %-10s %-24s %s\n" "块大小" "随机读 BW (IOPS)" "随机写 BW (IOPS)"
+        printf "  %-10s %-24s %s\n" "--------" "----------------------" "----------------------"
+        local bs fio_out fio_summary r_info w_info used_fallback=0
+        for bs in 4k 64k 512k 1m; do
             fio_out=$(fio --name="vtb_${bs}" --directory="$TMP_BENCH_DIR" --ioengine=libaio --direct=1 \
                 --rw=randrw --rwmixread=50 --bs="$bs" --iodepth=16 --numjobs=1 \
                 --size="${fio_mb}M" --time_based --runtime="$fio_time" --group_reporting 2>&1 || true)
             fio_summary=$(grep -E '^[[:space:]]*(read|write):' <<< "$fio_out" || true)
             if [[ -z "$fio_summary" ]]; then
-                log_warn "当前文件系统/内核不支持 libaio+direct=1，自动回退至 psync 缓冲模式..."
+                used_fallback=1
                 fio_out=$(fio --name="vtb_${bs}" --directory="$TMP_BENCH_DIR" --ioengine=psync --direct=0 \
                     --rw=randrw --rwmixread=50 --bs="$bs" --iodepth=1 --numjobs=1 \
                     --size="${fio_mb}M" --time_based --runtime="$fio_time" --group_reporting 2>&1 || true)
                 fio_summary=$(grep -E '^[[:space:]]*(read|write):' <<< "$fio_out" || true)
             fi
-            if [[ -n "$fio_summary" ]]; then
-                printf '%s\n' "$fio_summary"
-            else
-                log_warn "fio (${bs}) 未产生摘要输出，详情: ${fio_out:0:200}"
-            fi
+            r_info=$(_parse_fio_rw "$fio_summary" "read")
+            w_info=$(_parse_fio_rw "$fio_summary" "write")
+            printf "  %-10s %-24s %s\n" "$bs" "$r_info" "$w_info"
         done
+        if (( used_fallback == 1 )); then
+            log_warn "注：当前文件系统/内核不支持 libaio+direct=1，以上已自动使用 psync 缓冲模式测试。"
+        fi
     fi
 
     echo ""
