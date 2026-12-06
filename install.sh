@@ -5,11 +5,14 @@
 set -euo pipefail
 
 INSTALL_DIR="/opt/vpstoolbox"
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+    SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+fi
 VTB_REPO="${VTB_REPO:-retort-hubbub/VPSToolBox}"
 
 if [[ "${EUID}" -ne 0 ]]; then
-    echo "[ERR] 请使用 root 权限运行安装脚本: sudo bash $0" >&2
+    echo "[ERR] 请使用 root 权限运行安装脚本（例如使用 sudo bash）。" >&2
     exit 1
 fi
 
@@ -32,7 +35,7 @@ install_from_dir() {
     echo "[OK] 现在可以随时输入 'vtb' 或 'vpstoolbox' 启动。"
 }
 
-if [[ -f "${SCRIPT_DIR}/vtb.sh" && -d "${SCRIPT_DIR}/lib" && -d "${SCRIPT_DIR}/modules" && -d "${SCRIPT_DIR}/vendor" ]]; then
+if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/vtb.sh" && -d "${SCRIPT_DIR}/lib" && -d "${SCRIPT_DIR}/modules" && -d "${SCRIPT_DIR}/vendor" ]]; then
     install_from_dir "$SCRIPT_DIR"
     exit 0
 fi
