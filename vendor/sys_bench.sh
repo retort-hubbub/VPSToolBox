@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-contained open-source performance benchmark (sysbench + fio from official APT).
-# Replaces closed-source Geekbench and unverified remote yabs.sh; zero public uploads.
+# Self-contained local performance benchmark (sysbench + fio from official APT).
 
 set -uo pipefail
 
@@ -35,10 +35,8 @@ _ensure_bench_tools() {
 
 main() {
     safe_clear
-    printf '%b\n' "${C_PINK}=== 开源本地性能基准测试 (sysbench + fio) ===${C_RESET}"
-    echo "安全与隐私说明："
-    echo "  • 已移除闭源 Geekbench 与远程 yabs.sh，全部工具来自官方 APT 且源码公开。"
-    echo "  • 100% 本地运行，绝不上传硬件指纹或跑分到任何公网网站。"
+    printf '%b\n' "${C_PINK}=== 本地性能基准测试 (sysbench + fio) ===${C_RESET}"
+    echo "测试工具来自系统官方源，结果仅在本地展示。"
     echo ""
     log_warn "VPS TOS / 公平使用提醒：高负载 CPU/磁盘压测可能触发共享 VPS 的 CPU 积分消耗或 I/O 限速。"
     echo ""

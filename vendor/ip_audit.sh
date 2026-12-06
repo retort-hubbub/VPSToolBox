@@ -117,7 +117,7 @@ _http_status_only() {
 
 _run_media_ai_check() {
     echo ""
-    log_warn "提示：流媒体与 AI 接口检测仅使用无凭据公开页面只读请求（绝不拉取第三方 cookies/token），但仍可能符合部分平台风控特征。"
+    log_warn "提示：流媒体与 AI 检测通过公开页面发起只读请求，部分平台可能触发风控限制。"
     confirm_action "确认执行轻量级流媒体与 AI 连通性检查？" "N" || return 0
     local ip_ver="$1"
     local nf_orig nf_all yt_body openai_code chatgpt_code
@@ -177,11 +177,9 @@ _resolve_public_ip() {
 
 main() {
     safe_clear
-    printf '%b\n' "${C_PINK}=== 隐私优先 IP 质量本地体检 ===${C_RESET}"
-    echo "安全与隐私承诺："
-    echo "  • 100% 本地展示，绝不上传报告或 IP 到任何第三方统计/分享站点。"
-    echo "  • 全部网络请求强制使用 HTTPS (TLS 1.2+)。"
-    echo "  • 即将查询的公共元数据接口: https://ipinfo.io/json , https://api.ip.sb/geoip , https://ipwho.is/"
+    printf '%b\n' "${C_PINK}=== IP 质量本地检测 ===${C_RESET}"
+    echo "说明：所有结果仅在本地展示，即将通过 HTTPS 查询以下公开接口："
+    echo "  https://ipinfo.io/json , https://api.ip.sb/geoip , https://ipwho.is/"
     echo ""
     confirm_action "同意发起上述 HTTPS 查询并开始本地检测吗？" "Y" || return 0
 

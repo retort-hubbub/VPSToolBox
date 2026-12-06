@@ -230,7 +230,7 @@ docker_ipv6_toggle() {
         return 1
     fi
     safe_clear
-    printf '%b\n' "${C_PINK}=== Docker IPv6 配置 (安全合并 daemon.json) ===${C_RESET}"
+    printf '%b\n' "${C_PINK}=== Docker IPv6 配置 ===${C_RESET}"
     echo "1. 开启 Docker IPv6（使用 RFC 4193 私有 ULA 网段 + ip6tables）"
     echo "2. 关闭 Docker IPv6（仅移除 ipv6 相关字段，保留其他配置）"
     echo "0. 返回"

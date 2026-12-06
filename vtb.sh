@@ -62,10 +62,9 @@ ensure_user_consent() {
     fi
     safe_clear
     printf '%b\n' "${C_PINK}欢迎使用 VPSToolBox v${VTB_VERSION}${C_RESET}"
-    echo "安全与隐私声明："
-    echo "  • 本工具仅依赖 Debian/Ubuntu 官方 APT 源与 GitHub 官方发布渠道（强制 HTTPS + 校验和）。"
-    echo "  • 不包含任何静默外联、闭源测试二进制或公网报告上传功能。"
-    echo "  • 修改系统配置前均会提示确认，请在操作前做好重要数据快照/备份。"
+    echo "使用说明："
+    echo "  • 本工具基于 Debian/Ubuntu 官方 APT 源与 GitHub 官方发布渠道（HTTPS + 校验和）。"
+    echo "  • 面板与测试结果默认仅在本地展示；修改系统配置前均会提示确认，建议提前做好快照备份。"
     printf '%b\n' "${C_PINK}===========================================${C_RESET}"
     if confirm_action "是否已阅读并同意继续使用？" "Y"; then
         CONSENT_ACCEPTED="true"

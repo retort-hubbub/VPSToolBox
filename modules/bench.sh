@@ -7,14 +7,13 @@ if [[ -n "${_VTB_BENCH_LOADED:-}" ]]; then
 fi
 readonly _VTB_BENCH_LOADED=1
 
-# 2.1 Bandwidth test (replaces closed-source Ookla speedtest-cli)
+# 2.1 Bandwidth test (HTTPS curl / iperf3)
 bench_bandwidth() {
     safe_clear
-    printf '%b\n' "${C_PINK}=== 带宽测速（已替换闭源 Speedtest）===${C_RESET}"
-    echo "说明：已移除需要自动同意商业条款并添加第三方 APT 源的闭源 speedtest-cli。"
+    printf '%b\n' "${C_PINK}=== 带宽测速 ===${C_RESET}"
     echo "请选择测速方式："
-    echo "1. 轻量 HTTPS 下载测速（仅 curl，零第三方软件源、零公开结果链接）"
-    echo "2. 开源 iperf3 双向测速（从 Debian/Ubuntu 官方 APT 安装）"
+    echo "1. HTTPS 轻量下载测速（curl 直连，可自选流量大小）"
+    echo "2. iperf3 双向测速（通过系统官方 APT 安装）"
     echo "0. 返回"
     read -r -p "请选择 [0-2]: " mode
     case "$mode" in
@@ -123,8 +122,8 @@ _install_nexttrace_github() {
 bench_route() {
     safe_clear
     printf '%b\n' "${C_PINK}=== 路由与回程测试 ===${C_RESET}"
-    echo "1. 开源 MTR 回程/路由跟踪（100% 官方 APT mtr-tiny，无任何第三方 API 遥测）"
-    echo "2. 使用开源 NextTrace 快速回程（仅从 GitHub Releases 下载并校验 SHA256）"
+    echo "1. MTR 回程/路由跟踪（官方 APT mtr-tiny，本地直测）"
+    echo "2. NextTrace 快速回程（从 GitHub Releases 下载并校验 SHA256）"
     echo "0. 返回"
     read -r -p "请选择 [0-2]: " mode
     case "$mode" in
@@ -230,7 +229,7 @@ bench_ip_priority() {
 # 2.6 Safe sequential dd disk I/O test (isolated temp dir + trap + space check)
 bench_io() {
     safe_clear
-    printf '%b\n' "${C_PINK}=== 硬盘顺序 I/O 测试 (安全 dd) ===${C_RESET}"
+    printf '%b\n' "${C_PINK}=== 硬盘顺序 I/O 测试 (dd) ===${C_RESET}"
     local size_mb="256"
     echo "选择每次写入大小：1) 128MB  2) 256MB (默认)  3) 512MB"
     read -r -p "请选择 [1-3，默认 2]: " sz
@@ -282,10 +281,10 @@ bench_menu() {
     while true; do
         safe_clear
         printf '%b\n' "${C_PINK}========================${C_RESET}"
-        echo "1. 带宽测速 (HTTPS / 开源 iperf3)"
-        echo "2. IP 质量本地体检 (隐私优先，零上传)"
-        echo "3. 回程与路由测试 (APT mtr / 校验版 NextTrace)"
-        echo "4. 性能基准测试 (APT sysbench + fio)"
+        echo "1. 带宽测速 (HTTPS / iperf3)"
+        echo "2. IP 质量本地检测"
+        echo "3. 回程与路由测试 (mtr / NextTrace)"
+        echo "4. 性能基准测试 (sysbench + fio)"
         echo "5. IPv4 / IPv6 优先级检测"
         echo "6. 硬盘顺序 I/O 测试"
         printf '%b\n' "${C_PINK}========================${C_RESET}"

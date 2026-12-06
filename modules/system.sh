@@ -31,16 +31,14 @@ system_update() {
     fi
 }
 
-# 1.2 Safe system cleanup (never truncates logs, never runs deborphan, never prunes Docker)
+# 1.2 System cleanup (APT cache, orphan deps preview, journald vacuum, tmpfiles)
 system_clean() {
     require_root || return 1
     local start_used end_used freed_kb
     start_used=$(df -k / | awk 'NR==2{print $3}')
 
-    log_info "安全系统清理说明："
-    echo "  • 本功能仅清理 APT 缓存、无用依赖与受控的 systemd journal 日志。"
-    echo "  • 不会清空 /var/log 或用户目录中的 *.log 文件（保护安全审计线索）。"
-    echo "  • 不会自动使用 deborphan，也不会清理 Docker 容器/镜像/卷（请在 Docker 管理菜单操作）。"
+    log_info "清理范围：APT 软件包缓存、确认后的无用依赖、指定保留时长的 journald 日志与过期临时文件。"
+    echo "  （系统/用户日志文件与 Docker 数据不受影响；Docker 请在 Docker 管理菜单中清理。）"
     echo ""
 
     log_info "正在预览可移除的孤立依赖 (apt-get autoremove --dry-run)..."
@@ -665,7 +663,7 @@ ssh_import_pubkey() {
     safe_clear
     printf '%b\n' "${C_PINK}=== 添加 SSH 公钥 ===${C_RESET}"
     echo "1. 粘贴本地生成的 SSH 公钥（强烈推荐！在本地电脑运行 ssh-keygen -t ed25519 后粘贴 .pub 内容）"
-    echo "2. [不推荐仅作兜底] 在服务器内存(/dev/shm)临时生成一次性密钥对并立即销毁服务器私钥"
+    echo "2. 在服务器内存(/dev/shm)临时生成一次性 Ed25519 密钥对（展示后立即销毁私钥）"
     echo "0. 取消"
     read -r -p "请选择 [0-2]: " mode
     case "$mode" in

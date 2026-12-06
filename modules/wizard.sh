@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Guided interactive initialization wizard for VPSToolBox.
-# Replaces blind one-click optimization with explicit checklist opt-in.
+# Guided interactive initialization wizard for VPSToolBox.
 
 if [[ -n "${_VTB_WIZARD_LOADED:-}" ]]; then
     return 0
@@ -30,7 +30,7 @@ setup_wizard() {
 
     while true; do
         safe_clear
-        printf '%b\n' "${C_PINK}=== 初始化向导 (交互式清单，所见即所得) ===${C_RESET}"
+        printf '%b\n' "${C_PINK}=== 交互式初始化向导 ===${C_RESET}"
         echo "说明：默认仅勾选低风险基础项；高影响操作（SSH/防火墙/Docker）需您手动勾选确认。"
         echo ""
         printf '  1. %s 更新系统软件包 (apt update && upgrade)\n' "$(_mark "$w_update")"
